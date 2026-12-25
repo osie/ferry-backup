@@ -121,6 +121,8 @@ limits:
   upload_parallelism: {{ .Values.limits.uploadParallelism }}
   max_inflight_jobs: {{ .Values.limits.maxInflightJobs }}
   pause_when_degraded: {{ .Values.limits.pauseWhenDegraded }}
+  hold_passage_per_pool: {{ .Values.limits.holdPassagePerPool }}
+  near_full_scope: {{ .Values.limits.nearFullScope | default "pool" }}
 {{- with .Values.cloud.timezone }}
 retention:
   timezone: {{ . | quote }}

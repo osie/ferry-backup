@@ -4,6 +4,59 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
+  - name: sweeps that keep finishing while usage stands still raise the stale usage alert
+    interval: 1m
+    input_series:
+      - series: 'ferry_manager_repository_gc_last_completed_timestamp_seconds{job="ferry_manager",instance="manager-a:9781",repo_id="r1",repository="cold"}'
+        values: '0+60x900'
+      - series: 'ferry_manager_repository_usage_computed_timestamp_seconds{job="ferry_manager",instance="manager-a:9781",repo_id="r1",repository="cold"}'
+        values: '0x900'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: FerryTenantUsageStale
+        exp_alerts: []
+      - eval_time: 13h
+        alertname: FerryTenantUsageStale
+        exp_alerts: []
+      - eval_time: 13h5m
+        alertname: FerryTenantUsageStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: ferry_manager
+              repo_id: r1
+              repository: cold
+            exp_annotations:
+              summary: "Repository cold is still sweeping but tenant usage has stopped updating, so usage and quotas read old numbers"
+
+  - name: usage that follows its sweeps stays quiet on every manager
+    interval: 1m
+    input_series:
+      - series: 'ferry_manager_repository_gc_last_completed_timestamp_seconds{job="ferry_manager",instance="manager-a:9781",repo_id="r1",repository="cold"}'
+        values: '0+60x900'
+      - series: 'ferry_manager_repository_gc_last_completed_timestamp_seconds{job="ferry_manager",instance="manager-b:9781",repo_id="r1",repository="cold"}'
+        values: '-300+60x900'
+      - series: 'ferry_manager_repository_usage_computed_timestamp_seconds{job="ferry_manager",instance="manager-a:9781",repo_id="r1",repository="cold"}'
+        values: '-3600+60x900'
+      - series: 'ferry_manager_repository_usage_computed_timestamp_seconds{job="ferry_manager",instance="manager-b:9781",repo_id="r1",repository="cold"}'
+        values: '-3900+60x900'
+    alert_rule_test:
+      - eval_time: 13h5m
+        alertname: FerryTenantUsageStale
+        exp_alerts: []
+
+  - name: a repository that stopped sweeping is left to the alert that says so
+    interval: 1m
+    input_series:
+      - series: 'ferry_manager_repository_gc_last_completed_timestamp_seconds{job="ferry_manager",instance="manager-a:9781",repo_id="r1",repository="cold"}'
+        values: '0x900'
+      - series: 'ferry_manager_repository_usage_computed_timestamp_seconds{job="ferry_manager",instance="manager-a:9781",repo_id="r1",repository="cold"}'
+        values: '0x900'
+    alert_rule_test:
+      - eval_time: 13h5m
+        alertname: FerryTenantUsageStale
+        exp_alerts: []
+
   - name: a missing object pages even when its series is born already counting it
     interval: 1m
     input_series:
@@ -22,7 +75,7 @@ tests:
               repository: lock-a
               outcome: missing
             exp_annotations:
-              summary: "Repository lock-a is missing an object a point references: deleted outside Ferry or too early"
+              summary: "Repository lock-a is missing an object a backup references: deleted outside Ferry or too early"
 
   - name: a missing object pages when its series was waiting at zero
     interval: 1m
@@ -42,7 +95,7 @@ tests:
               repository: lock-a
               outcome: missing
             exp_annotations:
-              summary: "Repository lock-a is missing an object a point references: deleted outside Ferry or too early"
+              summary: "Repository lock-a is missing an object a backup references: deleted outside Ferry or too early"
 
   - name: a missing object pages after the mover restarted
     interval: 1m
@@ -59,7 +112,7 @@ tests:
               repository: lock-a
               outcome: missing
             exp_annotations:
-              summary: "Repository lock-a is missing an object a point references: deleted outside Ferry or too early"
+              summary: "Repository lock-a is missing an object a backup references: deleted outside Ferry or too early"
 
   - name: a re-uploaded chunk and quiet hours do not page
     interval: 1m
@@ -91,7 +144,121 @@ tests:
               repository: lock-a
               outcome: missing
             exp_annotations:
-              summary: "Repository lock-a is missing an object a point references: deleted outside Ferry or too early"
+              summary: "Repository lock-a is missing an object a backup references: deleted outside Ferry or too early"
       - eval_time: 150m
         alertname: FerryReferencedObjectMissing
         exp_alerts: []
+
+  - name: a restore the tenant asked for in the wrong mode does not alert, and one nova could not place does
+    interval: 1m
+    input_series:
+      - series: 'ferry_manager_jobs_dead_lettered{job="ferry_manager",instance="ctrl-a:9781",kind="restore",error_code="instance_restore_required"}'
+        values: '2x10'
+      - series: 'ferry_manager_jobs_dead_lettered{job="ferry_manager",instance="ctrl-a:9781",kind="restore",error_code="disk_not_in_backup"}'
+        values: '1x10'
+      - series: 'ferry_manager_jobs_dead_lettered{job="ferry_manager",instance="ctrl-a:9781",kind="restore",error_code="restore_server_build_failed"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FerryJobDeadLettered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: ferry_manager
+              kind: restore
+              error_code: restore_server_build_failed
+            exp_annotations:
+              summary: "1 restore job(s) gave up in the last day with restore_server_build_failed"
+
+  - name: a guest whose quiesce breaker stays open is reported, one that recovers is not
+    interval: 1m
+    input_series:
+      - series: 'ferry_compute_quiesce_breakers_open{job="ferry_compute",instance="compute-a:9780"}'
+        values: '0 0 1x20'
+      - series: 'ferry_compute_quiesce_breakers_open{job="ferry_compute",instance="compute-b:9780"}'
+        values: '0 1x5 0x16'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FerryQuiesceBreakerOpen
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: FerryQuiesceBreakerOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: ferry_compute
+              instance: compute-a:9780
+            exp_annotations:
+              summary: "1 guest(s) on compute-a:9780 are backed up crash-consistent because their quiesce breaker is open"
+
+  - name: a copy route held by a missing domain key is reported once across manager replicas
+    interval: 1m
+    input_series:
+      - series: 'ferry_manager_copy_routes_held{job="ferry_manager",instance="ctrl-a:9781",node="ctrl-a",mode="local",from_repository_id="r1",to_repository_id="r2",domain="default"}'
+        values: '1x60'
+      - series: 'ferry_manager_copy_routes_held{job="ferry_manager",instance="ctrl-b:9781",node="ctrl-b",mode="local",from_repository_id="r1",to_repository_id="r2",domain="default"}'
+        values: '_x10 1x50'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FerryCopyRouteHeld
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: FerryCopyRouteHeld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: ferry_manager
+              from_repository_id: r1
+              to_repository_id: r2
+              domain: default
+            exp_annotations:
+              summary: "No backup in dedup domain default is copied from repository r1 to r2: the destination does not hold the domain's key"
+
+  - name: servers backed up without their image settings are reported once across manager replicas and for a day
+    interval: 1h
+    input_series:
+      - series: 'ferry_manager_image_properties_total{job="ferry_manager",instance="ctrl-a:9781",node="ctrl-a",mode="local",source="missing"}'
+        values: '0x5 2x60'
+      - series: 'ferry_manager_image_properties_total{job="ferry_manager",instance="ctrl-b:9781",node="ctrl-b",mode="local",source="missing"}'
+        values: '0x7 1x58'
+      - series: 'ferry_manager_image_properties_total{job="ferry_manager",instance="ctrl-a:9781",node="ctrl-a",mode="local",source="unreadable"}'
+        values: '0x2 9x63'
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: FerryBackupMissingImageProperties
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: FerryBackupMissingImageProperties
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: ferry_manager
+              source: missing
+            exp_annotations:
+              summary: "Servers are backed up without the settings of their image, which can no longer be read; the manager log names them. A restore gives them default firmware, disk bus and no guest agent"
+      - eval_time: 40h
+        alertname: FerryBackupMissingImageProperties
+        exp_alerts: []
+
+  - name: a guest trending into the freeze deadline is reported once across manager replicas
+    interval: 1m
+    input_series:
+      - series: 'ferry_manager_freeze_guests{job="ferry_manager",instance="ctrl-a:9781",node="ctrl-a",mode="local",level="critical"}'
+        values: '0 1x30'
+      - series: 'ferry_manager_freeze_guests{job="ferry_manager",instance="ctrl-b:9781",node="ctrl-b",mode="local",level="critical"}'
+        values: '0 1x30'
+      - series: 'ferry_manager_freeze_guests{job="ferry_manager",instance="ctrl-a:9781",node="ctrl-a",mode="local",level="warn"}'
+        values: '3x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FerryFreezeWindowTrending
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FerryFreezeWindowTrending
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: ferry_manager
+              level: critical
+            exp_annotations:
+              summary: "1 guest(s) have freeze windows that reached compute.max_freeze or are trending into it; the manager log names them"

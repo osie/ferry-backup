@@ -28,6 +28,7 @@ ferry_services:
     image: "{{ ferry_manager_image_full }}"
     volumes: "{{ ferry_manager_default_volumes + ferry_manager_extra_volumes }}"
     dimensions: "{{ ferry_manager_dimensions }}"
+    healthcheck: "{{ ferry_manager_healthcheck }}"
     haproxy:
       ferry_api:
         enabled: "{{ enable_ferry }}"
@@ -68,6 +69,7 @@ ferry_services:
     image: "{{ ferry_mover_image_full }}"
     volumes: "{{ ferry_mover_default_volumes + ferry_mover_fabric_volumes + ferry_mover_extra_volumes }}"
     dimensions: "{{ ferry_mover_dimensions }}"
+    healthcheck: "{{ ferry_mover_healthcheck }}"
     # Attaching a LUN means talking to the SCSI stack, so a mover in the fabric
     # runs the way kolla runs nova_compute. Every other mover does not, and this
     # is the whole difference between them: one image, two ways of running it.
@@ -87,6 +89,7 @@ ferry_services:
     # setting that mounts /dev is also the one that makes this agent privileged.
     privileged: "{{ ferry_compute_block_restore | bool }}"
     dimensions: "{{ ferry_compute_dimensions }}"
+    healthcheck: "{{ ferry_compute_healthcheck }}"
 
 ####################
 # Docker
@@ -108,7 +111,7 @@ ferry_image_url: "{{ ferry_image_registry }}/{{ ferry_image_namespace }}-"
 # carrying a migration cannot be rolled back past, because the manager applies
 # migrations at startup and Migrate's checksum guard then refuses an older
 # binary against the newer schema. Managers roll forward first.
-ferry_tag: "0.17.0"
+ferry_tag: "0.18.7"
 
 # How long the rolling deploy waits for a manager to answer before it moves to
 # the next one: 40 × 5s. The serial counts themselves are NOT here — `serial:`
@@ -274,24 +277,24 @@ ferry_compute_default_volumes:
 # SET THIS PER CLOUD. The default is the Keystone region name, which is
 # `RegionOne` on very nearly every OpenStack ever deployed — so two clouds
 # installed from this role both call themselves `regionone`. The name is not
-# cosmetic: it is written into `origin.cloud_name` on every point object, and a
+# cosmetic: it is written into `origin.cloud_name` on every backup record, and a
 # recovery binding is keyed on `(origin_cloud, source_resource_id)`. Two
-# clouds sharing a repository under the same name produce points no reading
+# clouds sharing a repository under the same name produce backups no reading
 # region can tell apart, and bindings that collide.
 #
 # The default is kept because a single-cloud deployment is the common case and
 # it is right there. Two things now cover the case where it is not: the precheck
 # below warns at deploy time when the name is one every install ships, and the
-# manager stamps a minted per-deployment uid into every point beside the name,
+# manager stamps a minted per-deployment uid into every backup beside the name,
 # so a repository holding two deployments under one name is detected from the
-# objects themselves and a recovery profile is refused rather than guessed.
+# objects themselves and a mapping profile is refused rather than guessed.
 ferry_cloud_name: "{{ openstack_region_name | lower }}"
 ferry_site_name: "{{ ferry_cloud_name }}"
 
 # The names that identify nothing, because every OpenStack install ships one of
 # them. The precheck warns when ferry_cloud_name is still one of these; the
-# manager itself detects the collision for real, out of the point objects in a
-# shared repository, and refuses to resolve a recovery profile against a name
+# manager itself detects the collision for real, out of the backup records in a
+# shared repository, and refuses to resolve a mapping profile against a name
 # two deployments used.
 ferry_precheck_cloud_name: true
 ferry_generic_cloud_names:
@@ -429,7 +432,7 @@ ferry_register_in_catalog: false
 # the data path. It needs ceph.conf and three cephx identities, with
 # a deliberate privilege split:
 #
-#   client.ferry-manager   snapshots production, rotates anchors, polls
+#   client.ferry-manager   snapshots production, rotates base snapshots, polls
 #                          `rbd trash ls`. The manager's, and only the
 #                          manager's.
 #   client.ferry-mover     READ-ONLY on production, read-write on Ferry's own
@@ -493,7 +496,7 @@ ferry_mover_capabilities: []
 # ferry-manager also has a `file` driver, a KEK on local disk. This plugin does
 # NOT support it, and precheck.yml refuses it. A file on one node is a key with
 # no custody story: nothing replicates it, nothing backs it up, and it dies
-# with the node — taking every backup point in the repository with it, because
+# with the node — taking every backup in the repository with it, because
 # the DEKs are only ever stored wrapped. It is a lab affordance, and a kolla
 # cloud has Barbican.
 #
@@ -580,6 +583,15 @@ ferry_max_inflight_jobs: 16
 # var only because a permanently HEALTH_WARN single-host lab — RGW pools sized
 # 3 on two OSDs, say — would otherwise never dispatch anything at all.
 ferry_pause_when_degraded: true
+# Backups per pool that may run through a degraded hold because their plan is
+# about to miss its RPO. A near-full or HEALTH_ERR cluster still stops them. 0
+# holds every backup until the cluster is well.
+ferry_hold_passage_per_pool: 1
+# What a near-full Ceph cluster holds. pool holds only the work touching the
+# pools Ceph flags near full; cluster holds every backup, which an S3
+# repository reaching this cluster's RGW by a name other than
+# ferry_objects_endpoint needs.
+ferry_near_full_scope: pool
 
 # The site's egress budget, in bytes/sec. Unlike the ceilings above this
 # one is site-wide, not per mover: the manager divides it among the movers that
@@ -770,6 +782,35 @@ ferry_compute_admin_port: "9780"
 ferry_admin_bind_internal: false
 ferry_admin_bind_address: "{{ api_interface_address if ferry_admin_bind_internal | bool else '127.0.0.1' }}"
 ferry_prometheus_integration: false
+
+# Docker health: no Ferry image carries curl, so each binary checks its own admin /healthz.
+ferry_enable_healthchecks: "{{ enable_container_healthchecks }}"
+ferry_healthcheck_interval: "{{ default_container_healthcheck_interval }}"
+ferry_healthcheck_retries: "{{ default_container_healthcheck_retries }}"
+ferry_healthcheck_start_period: "{{ default_container_healthcheck_start_period }}"
+ferry_healthcheck_timeout: "{{ default_container_healthcheck_timeout }}"
+ferry_admin_url: "http://{{ ferry_admin_bind_address | put_address_in_context('url') }}"
+ferry_manager_healthcheck_test: ["CMD", "/usr/local/bin/ferry-manager", "healthcheck", "{{ ferry_admin_url }}:{{ ferry_admin_port }}/healthz"]
+ferry_mover_healthcheck_test: ["CMD", "/usr/local/bin/ferry-mover", "healthcheck", "{{ ferry_admin_url }}:{{ ferry_mover_admin_port }}/healthz"]
+ferry_compute_healthcheck_test: ["CMD", "/usr/local/bin/ferry-compute", "healthcheck", "{{ ferry_admin_url }}:{{ ferry_compute_admin_port }}/healthz"]
+ferry_manager_healthcheck:
+  interval: "{{ ferry_healthcheck_interval }}"
+  retries: "{{ ferry_healthcheck_retries }}"
+  start_period: "{{ ferry_healthcheck_start_period }}"
+  test: "{% if ferry_enable_healthchecks | bool %}{{ ferry_manager_healthcheck_test }}{% else %}NONE{% endif %}"
+  timeout: "{{ ferry_healthcheck_timeout }}"
+ferry_mover_healthcheck:
+  interval: "{{ ferry_healthcheck_interval }}"
+  retries: "{{ ferry_healthcheck_retries }}"
+  start_period: "{{ ferry_healthcheck_start_period }}"
+  test: "{% if ferry_enable_healthchecks | bool %}{{ ferry_mover_healthcheck_test }}{% else %}NONE{% endif %}"
+  timeout: "{{ ferry_healthcheck_timeout }}"
+ferry_compute_healthcheck:
+  interval: "{{ ferry_healthcheck_interval }}"
+  retries: "{{ ferry_healthcheck_retries }}"
+  start_period: "{{ ferry_healthcheck_start_period }}"
+  test: "{% if ferry_enable_healthchecks | bool %}{{ ferry_compute_healthcheck_test }}{% else %}NONE{% endif %}"
+  timeout: "{{ ferry_healthcheck_timeout }}"
 
 ####################
 # kolla-ansible compatibility
@@ -1056,7 +1097,7 @@ ferry_policy_verify_enabled: true
 ferry_policy_verify_interval: "10m"
 ferry_policy_verify_batch: 25
 
-# The zone a policy's `at`, its window and its ladder anchors are read in. Empty
+# The zone a policy's `at`, its window and its ladder calendar are read in. Empty
 # leaves the manager on the host's own zone, which in a container is UTC.
 ferry_retention_timezone: ""
 

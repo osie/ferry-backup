@@ -19,7 +19,7 @@
 #
 # A DEK is only ever stored wrapped, so the KEK is the whole repository: a key
 # on local disk has no replication, no backup and no audit trail, and it dies
-# with the node — taking every point with it. That is a trap, so it fails here.
+# with the node — taking every backup with it. That is a trap, so it fails here.
 #
 # "none" is not that trap. It is a cloud that has no key manager and does not
 # pretend to: backups, restores and replication all work, and a plan that asks
@@ -32,7 +32,7 @@
   ansible.builtin.fail:
     msg: >-
       ferry_kms_driver is "file", which keeps the KEK on local disk. A DEK is
-      never stored unwrapped, so that one file is every backup point in the
+      never stored unwrapped, so that one file is every backup in the
       repository: lose it and all of them are permanently unreadable. Use
       "barbican" or "vault" — or "none", which encrypts nothing and says so.
   when: ferry_kms_driver == 'file'
@@ -314,7 +314,7 @@
       ferry_local_disk_backup is on and no host is in the ferry-compute group.
       Reading a Nova local disk or an attached LUN means asking the agent on the
       hypervisor holding it, so with none deployed every such disk is
-      unprotected — and the plan will not say so until a backup dead-letters.
+      unprotected — and the plan will not say so until a backup job ends in error.
   run_once: true
   when:
     - ferry_local_disk_backup | bool
@@ -423,13 +423,13 @@
 # installs that is "regionone" — so two independent deployments writing to one
 # repository end up sharing a name without anybody choosing it.
 #
-# The name is load-bearing. A recovery profile declares the cloud whose points
+# The name is load-bearing. A mapping profile declares the cloud whose backups
 # it translates and is selected by that name; a restore naming a target
 # cloud is refused by any manager that is not it. Both are string
 # comparisons, so a shared name makes both match too much, and one cloud's
 # networks, AZs and volume types get applied to the other cloud's workload.
 #
-# The manager now detects the collision once points from both clouds are in a
+# The manager now detects the collision once backups from both clouds are in a
 # repository it catalogues, and refuses to resolve a profile against an
 # ambiguous name. This is the earlier half of that: said at deploy time, while
 # changing the answer is still free. A warning rather than a failure — a
@@ -442,8 +442,8 @@
     msg: >-
       ferry_cloud_name is "{{ ferry_cloud_name }}", taken from the Keystone
       region, which is the default on most OpenStack installs. It is stamped
-      into every point object this cloud writes and is how another cloud picks
-      the recovery profile that translates them, so if a second deployment ever
+      into every backup record this cloud writes and is how another cloud picks
+      the mapping profile that translates them, so if a second deployment ever
       writes to the same repository under this name, neither can be told from
       the other and a cross-cloud restore lands on the wrong networks. Set
       ferry_cloud_name to something that identifies this deployment. Set

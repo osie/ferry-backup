@@ -34,7 +34,7 @@ groups:
           summary: "Repository {{ $labels.repo_id }} has failed its health probe for 10 minutes"
 
       - alert: FerryJobDeadLettered
-        expr: max without (instance, node, mode) (ferry_manager_jobs_dead_lettered{error_code!~"target_running|target_attached|restore_target_exists"}) > 0
+        expr: max without (instance, node, mode) (ferry_manager_jobs_dead_lettered{error_code!~"target_running|target_attached|restore_target_exists|instance_restore_required|disk_not_in_backup|no_disks_selected"}) > 0
         labels:
           severity: warning
         annotations:
@@ -63,13 +63,21 @@ groups:
         annotations:
           summary: "Project {{ $labels.project_id }} has {{ $value }} plan(s) whose policy cannot be met"
 
+      - alert: FerryCopyRouteHeld
+        expr: max without (instance, node, mode) (ferry_manager_copy_routes_held) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No backup in dedup domain {{ $labels.domain }} is copied from repository {{ $labels.from_repository_id }} to {{ $labels.to_repository_id }}: the destination does not hold the domain's key"
+
       - alert: FerryGCDegraded
         expr: max without (instance, node, mode) (ferry_manager_repository_gc_degraded) == 1
         for: 6h
         labels:
           severity: warning
         annotations:
-          summary: "Repository {{ $labels.repository }} is not reclaiming anything: its sweep cannot enumerate every live point"
+          summary: "Repository {{ $labels.repository }} is not reclaiming anything: its sweep cannot enumerate every live backup"
 
       - alert: FerryGCStale
         expr: time() - max without (instance, node, mode) (ferry_manager_repository_gc_last_completed_timestamp_seconds) > 3 * 86400
@@ -78,6 +86,17 @@ groups:
           severity: warning
         annotations:
           summary: "Repository {{ $labels.repository }} has not completed a sweep in three days"
+
+      - alert: FerryTenantUsageStale
+        expr: >-
+          max without (instance, node, mode) (ferry_manager_repository_gc_last_completed_timestamp_seconds)
+          - max without (instance, node, mode) (ferry_manager_repository_usage_computed_timestamp_seconds)
+          > 12 * 3600
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Repository {{ $labels.repository }} is still sweeping but tenant usage has stopped updating, so usage and quotas read old numbers"
 
       - alert: FerryGuestStuckFrozen
         expr: ferry_compute_stuck_frozen_guests > 0
@@ -93,6 +112,29 @@ groups:
           severity: critical
         annotations:
           summary: "A guest thaw failed on {{ $labels.instance }}"
+
+      - alert: FerryQuiesceBreakerOpen
+        expr: ferry_compute_quiesce_breakers_open > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} guest(s) on {{ $labels.instance }} are backed up crash-consistent because their quiesce breaker is open"
+
+      - alert: FerryFreezeWindowTrending
+        expr: max without (instance, node, mode) (ferry_manager_freeze_guests{level="critical"}) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} guest(s) have freeze windows that reached compute.max_freeze or are trending into it; the manager log names them"
+
+      - alert: FerryBackupMissingImageProperties
+        expr: sum without (instance, node, mode) (increase(ferry_manager_image_properties_total{source="missing"}[26h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Servers are backed up without the settings of their image, which can no longer be read; the manager log names them. A restore gives them default firmware, disk bus and no guest agent"
 
       - alert: FerryMissedTicks
         expr: sum without (instance, node, mode) (increase(ferry_manager_missed_ticks_total[1h])) > 0
@@ -113,7 +155,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Movers handed back {{ $value }} jobs in an hour: repository {{ $labels.repository }} unreachable ({{ $labels.cause }})"
+          summary: "Movers returned {{ $value }} jobs in an hour: repository {{ $labels.repository }} unreachable ({{ $labels.cause }})"
 
       - alert: FerryReferencedObjectMissing
         expr: >-
@@ -124,4 +166,4 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Repository {{ $labels.repository }} is missing an object a point references: deleted outside Ferry or too early"
+          summary: "Repository {{ $labels.repository }} is missing an object a backup references: deleted outside Ferry or too early"

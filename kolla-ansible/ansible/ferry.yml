@@ -139,6 +139,26 @@
         - enable_haproxy | bool or enable_proxysql | bool
         - kolla_action in ['deploy', 'reconfigure', 'upgrade', 'config']
 
+# An upgrade may migrate the schema, and an older manager must never meet it: all stop before the first starts.
+- name: Stop every ferry manager before an upgrade
+  gather_facts: false
+  hosts:
+    - ferry-manager
+    - "&enable_ferry_True"
+  serial: '{{ kolla_serial | default("0") }}'
+  any_errors_fatal: true
+  vars:
+    ferry_rollout_component: manager
+  tasks:
+    - name: Stop the ferry-manager containers
+      ansible.builtin.include_role:
+        name: ferry
+        tasks_from: stop-managers
+      when:
+        - enable_ferry | default(false) | bool
+        - kolla_action == 'upgrade'
+  tags: ferry
+
 # Three plays, because the rollout has an order and one play cannot express it:
 # managers migrate the schema and older binaries are then refused, so they roll
 # first, one at a time, each gated on /healthz before the next is touched.

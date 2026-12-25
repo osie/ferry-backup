@@ -250,12 +250,12 @@ openstack backup plan create web-tier --resource-kind instance \
   --resource <server-id> --policy <policy> --consistency filesystem
 
 # Take a backup now, then list the plan's backups
-openstack backup point create --plan web-tier --wait
-openstack backup point list --plan web-tier
+openstack backup create --plan web-tier --wait
+openstack backup list --plan web-tier
 
 # Restore a backup as a new server, or attach it read-only to recover files
-openstack backup restore create --point <point-id> --mode instance --name web-01-restored --wait
-openstack backup attachment create --point <point-id> --instance <server-id>
+openstack backup restore create --backup <backup-id> --mode instance --name web-01-restored --wait
+openstack backup attachment create --backup <backup-id> --instance <server-id>
 ```
 
 An operator uses the same client for cloud-wide settings, such as a second copy of every backup
@@ -285,7 +285,7 @@ The [CLI reference](https://osie.io/docs/ferry/cli-reference/) lists every comma
   Prometheus alert rules, and every deployer installs them. Each component serves
   `/metrics` on its admin port. See [monitoring](monitoring/README.md) and
   [metrics, alerts and logs](https://osie.io/docs/ferry/operate/metrics-alerts-logs/).
-- **Diagnostics.** `ferry admin support-bundle` builds one archive for diagnosing a
+- **Diagnostics.** `ferry support-bundle create` builds one archive for diagnosing a
   problem, with credentials and tenant data left out. See
   [support bundles](docs/support-bundle.md) and
   [troubleshooting](https://osie.io/docs/ferry/operate/troubleshooting/).

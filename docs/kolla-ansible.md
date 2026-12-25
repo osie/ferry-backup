@@ -117,7 +117,7 @@ readable by anyone who can read the bucket.
 **How much each is exercised.** Barbican and Vault have both been run end to end
 against a real service: register a repository, back up, restore, and compare the
 restored volume byte for byte. The Vault run also rotated the transit key to a
-new version and re-verified a point written under the old one, which is the
+new version and re-verified a backup written under the old one, which is the
 property that makes rotation safe: Vault decrypts under the version that
 wrapped it.
 `none` has been run end to end as well, on a production cloud with no key
@@ -131,7 +131,7 @@ only under `none`.
 What is *not* a real option is `file`, and the precheck fails on it. A data
 encryption key is only ever stored wrapped under the KEK, so the KEK is the
 whole repository, and a key on local disk has no replication, no backup, no
-audit trail, and dies with the node. Losing it makes every point permanently
+audit trail, and dies with the node. Losing it makes every backup permanently
 unreadable. That is a trap rather than a trade-off, which is why it is refused
 rather than warned about.
 
@@ -207,7 +207,7 @@ the home region backs up under plans with `--encryption none`. Their group
 document is written unencrypted and read here without a key. A group whose
 members are in an encrypted dedup domain (including `default`, where a plan
 that names no encryption lands on a cloud with a key manager) is named as such
-by `ferry dr groups`, refused by `ferry dr register` with `key_manager_missing`,
+by `ferry repository group list`, refused by `ferry group register` with `key_manager_missing`,
 and its readiness carries `key_manager_missing` on each such member.
 
 ---
@@ -239,16 +239,16 @@ between the key and the configuration is a refused job rather than a permission
 error discovered mid-backup.
 
 **Deleting an instance whose disk Ferry protects leaks that disk unless you set
-`ferry_ceph_remove_nova_orphans: true`.** Ferry keeps an anchor snapshot on every
+`ferry_ceph_remove_nova_orphans: true`.** Ferry keeps a base snapshot on every
 `vms/<uuid>_disk` it backs up. Nova's delete removes only its own resize snapshot,
 gives up after a minute and reports the instance deleted, so the disk stays in the
 pool at full size and nothing in OpenStack names it. Ferry finds it within one
-reconcile pass, drops its anchor and counts it in `leaked_disk_bytes` on every
+reconcile pass, drops its base snapshot and counts it in `leaked_disk_bytes` on every
 repository (`ferry_manager_leaked_disk_bytes` in Prometheus). It deletes the disk
 only with the option on, and then only when Nova answers 404 for the instance and
 the disk has no snapshot or clone of anyone else's. The default is off because
 deleting a tenant's disk on the strength of an instance listing is your call. Ferry
-drops the anchor once it stops protecting the disk (when the instance leaves its
+drops the base snapshot once it stops protecting the disk (when the instance leaves its
 plan, or when a deleted plan's soft-delete grace ends), so the exposure is a disk deleted
 while protected or inside that grace. In `globals.yml`, then `kolla-ansible deploy` (the
 managers restart with it):
@@ -259,10 +259,10 @@ ferry_ceph_remove_nova_orphans: true
 
 On a cloud that already has leaked disks, turning it on is enough: the next
 reconcile pass over the Nova pool (within ten minutes with the default five-minute
-loop and two pools) removes every recorded one, including those whose anchor an
-earlier pass already dropped, and logs one line per disk:
-`removed a disk Ferry's anchor leaked`, or `left a disk Ferry's anchor leaked in
-place:` and the reason. To keep the option off, remove them yourself: list the
+loop and two pools) removes every recorded one, including those whose base snapshot
+an earlier pass already dropped, and logs one line per disk:
+`removed a disk Ferry's base snapshot leaked`, or `left a disk Ferry's base
+snapshot leaked in place:` and the reason. To keep the option off, remove them yourself: list the
 disks Ferry recorded from its database, confirm Nova answers "No server with a name
 or ID" for each instance, and remove the disk. The next pass sees it gone and stops
 counting it.
@@ -307,7 +307,7 @@ ceph auth caps client.cinder mon 'profile rbd' \
   osd '<the existing osd caps>, profile rbd-read-only pool=ferry-standby'
 ```
 
-Without it every warm recover or test fails at materialise with `Cinder could
+Without it every warm recover or test fails while building the disks with `Cinder could
 not open the clone; its Ceph identity needs read access to standby pool
 ferry-standby`, and the clone is left in `error`.
 
@@ -366,7 +366,7 @@ ferry_compute_max_scratch_bytes: 21474836480   # 20 GiB; 0 disables
 ```
 
 Guests are quiesced through the qemu-guest-agent where there is one. A guest
-without one, or one that is paused, gets a crash-consistent backup and the point
+without one, or one that is paused, gets a crash-consistent backup and the backup
 says so. Set `ferry_require_quiesce: true` only if you would rather a plan fail
 than silently downgrade.
 
@@ -480,7 +480,7 @@ Leave `ferry_objects_enabled` off and bucket plans are refused with that as the
 reason, and the console hides the feature: the honest answer for a cloud with no
 gateway.
 
-**File-level recovery** lets a tenant browse a point and pull individual files
+**File-level recovery** lets a tenant browse a backup and pull individual files
 out of it:
 
 ```yaml
@@ -535,12 +535,13 @@ openstack endpoint list --service backup
 ```
 
 **Scope matters, and the operator commands need more than `admin`.** Plans,
-points and restores belong to a project: a tenant sees their own, an operator
+backups and restores belong to a project: a tenant sees their own, an operator
 sees what their token is scoped to. But `repository`, `policy`, `legal-hold`,
-`coverage` and `admin` need a **system-scoped** token. An admin role on a
-project is not enough, deliberately, because an admin role on *some* project is
-what every Horizon session carries. `policy list` is the one exception: a tenant
-may read the policies their project may name, as sentences.
+`coverage`, `key`, `quota set`, `project purge` and `support-bundle` need a
+**system-scoped** token. An admin role on a project is not enough, deliberately,
+because an admin role on *some* project is what every Horizon session carries.
+`policy list` is the one exception: a tenant may read the policies their project
+may name, as summaries.
 
 ```bash
 source /etc/kolla/admin-openrc-system.sh   # OS_SYSTEM_SCOPE=all
@@ -573,14 +574,15 @@ openstack role add --user <operator> --user-domain Default \
 ## 9. Register a repository: a deploy alone backs up nothing
 
 The role does not create one. Until a repository exists there is nowhere for a
-backup to go, and every plan is unsatisfiable.
+backup to go, and every plan is blocked.
 
-**Create the bucket first.** `register` records what you tell it and does not
-check that the bucket exists; a wrong or missing one surfaces at the first
-backup as `bucket ... does not exist`, long after the command that accepted it.
+**Create the bucket first.** `repository create` records what you tell it and
+does not check that the bucket exists; a wrong or missing one surfaces at the
+first backup as `bucket ... does not exist`, long after the command that
+accepted it.
 
 ```bash
-ferry repository register \
+ferry repository create \
   --name primary --kind chunk --driver s3 \
   --site <your site name> \
   --endpoint https://s3.example.net --bucket ferry-backups \
@@ -594,9 +596,9 @@ claim work from their own site, so this has to match.
 A repository another site can read too (a bucket the recovery region reaches,
 or a replica the store keeps there) says so with `--reachable-from-site <site>`
 (repeated, a name or an id; `ferry site list`) or `--replica-of <repository>`.
-A policy that recovers at another site needs one. `ferry repository update`
-replaces either, and `--clear-reachable-from-sites` and `--clear-replica-of`
-remove them.
+A policy that recovers at another site needs one. `ferry repository set`
+replaces either, and `ferry repository unset --reachable-from-site` and
+`--replica-of` remove them.
 
 Registering the *other* region's repository here, at its own site, is how this
 region reads what that one writes: its backups, its group documents and its
@@ -604,11 +606,11 @@ handover records. The manager lists such a repository with the keys you give, or
 with none, before it saves it, and refuses one it cannot list with
 `repository_unreadable`, naming the error. Give it an S3 key pair that can list
 that bucket; a private RGW bucket answers an unsigned request as if it did not
-exist. `--environment-credentials` skips the check when the manager's and the
+exist. `--ambient-credentials` skips the check when the manager's and the
 movers' own environment supplies the key; `ferry repository list` then shows the
 repository's credentials as `NONE, other site` and readiness warns
 `repository_credentials_missing` until a key pair is sealed with `ferry
-repository update`, which lists again with the new keys before saving them.
+repository set`, which lists again with the new keys before saving them.
 
 ### The retention contract
 
@@ -619,7 +621,7 @@ For immutable backups, create the bucket **with Object Lock enabled** and
 register the contract with it:
 
 ```bash
-ferry repository register \
+ferry repository create \
   --name primary --kind chunk --driver s3 --site <your site name> \
   --endpoint https://s3.example.net --bucket ferry-backups \
   --access-key <key> --secret-key <secret> \
@@ -627,25 +629,25 @@ ferry repository register \
 ```
 
 - **`--lock-min-retention` is a floor, not a retention.** Every object written here is
-  held until `max(point expiry, written + min_retention)`. A point's expiry is
+  held until `max(backup expiry, written + min_retention)`. A backup's expiry is
   decided when it commits, from the roles it won in the policy's ladder, so a
-  daily point is locked for the daily's horizon and not for the yearly's.
+  daily backup is locked for the daily's horizon and not for the yearly's.
 - **A policy below the floor is refused, not clamped.** If a policy's shortest
   tier (`keep.all`) is under `min_retention`, creating it fails naming the floor.
   That is deliberate: clamping would silently sell a service level nobody wrote.
-- **`--lock-mode governance` is registered as what it is.** The tenant sentence
+- **`--lock-mode governance` is registered as what it is.** The tenant summary
   becomes *cannot be erased before expiry except by an operator with bypass*,
   which is weaker on purpose. Ferry never exercises the bypass.
 - **There is a grace period for typos.** `changeable_until` defaults to three
   days after registration. Until then the mode, the floor, the lock granularity
-  (`ferry repository update --lock-granularity`, seven days by default) and the
+  (`ferry repository set --lock-granularity`, seven days by default) and the
   block itself may be changed or removed freely. After it, `min_retention` only
   increases, the mode and the granularity are fixed, the block cannot be removed,
   and the repository cannot be unregistered while it still holds an object under
   lock. Every refusal names the date that passed. An operator who is certain sets
   `--lock-changeable-until` to the current time.
 - **`--soft-delete-grace` is the only thing between a stolen tenant token and an
-  empty project** on a repository with no lock. A point or plan a tenant deletes
+  empty project** on a repository with no lock. A backup or plan a tenant deletes
   is hidden from them and kept for the grace, restorable by an operator. A grace
   of 0 means delete means delete.
 
@@ -669,11 +671,11 @@ ferry policy create --name gold \
   --every 1h --at 02:00 --window-start 22:00 --window-end 06:00 \
   --jitter 30m --start-within 2h \
   --keep "all=48h,daily=30,weekly=12,monthly=12,yearly=7" \
-  --anchors "week=sunday,month=first,year=january" \
+  --calendar "week=sunday,month=first,year=january" \
   --backup-repository primary \
   --instant-repository ceph-tier --instant-within 168h \
   --copy-repository secondary --copy-keep "daily=7,monthly=12" \
-  --recovery-site <recovery-site> --rung warm --transport repository \
+  --recovery-site <recovery-site> --recovery-tier warm --transport repository \
   --rpo-target 1h --rto-target 30m \
   --verify-every 720h
 ```
@@ -700,61 +702,61 @@ What each group does, and the one refusal worth knowing about in advance:
   cadence stop being 400 chances to type `0 2 * * *` with no jitter. A window may
   cross midnight; one that opens and closes at the same minute is refused, since
   no backup could ever start in it.
-- **`--start-within` is a deadline, not a queue.** A tick that has not dispatched
-  by then is recorded as **missed** and does not run behind the next one, because
+- **`--start-within` is a deadline, not a queue.** A scheduled backup that has not
+  dispatched by then is recorded as **missed** and does not run behind the next one, because
   a plan six hours behind must not send two backups at once into a production
   cluster. The misses are counted, per plan, in the coverage report.
-- **The ladder keeps one point per anchored period, and the first one.** The first
-  point that commits in a day wins the daily; if it also opens the week, the month
+- **The ladder keeps one backup per calendar period, and the first one.** The first
+  backup that commits in a day wins the daily; if it also opens the week, the month
   and the year, it holds all four at once and lives as long as the longest. Roles
-  are claimed at commit and the expiry is written once. A missed or failed tick
-  passes the role to the next point that commits in the period.
-- **`--keep-all` is a duration**, because a count names no date and a date is what
-  the repository's lock needs.
+  are claimed at commit and the expiry is written once. A missed or failed backup
+  passes the role to the next backup that commits in the period.
+- **`all` in `--keep` is a duration**, because a count names no date and a date is
+  what the repository's lock needs.
 - **The tiers name repositories you registered.** `--backup-repository` is
   required. `--instant-repository` is the RBD tier and `--instant-within` how long
-  a point stays instantly restorable. `--copy-repository` is a second chunk
-  repository every committed point is copied to, with its own ladder. Register a
+  a backup stays instantly restorable. `--copy-repository` is a second chunk
+  repository every committed backup is copied to, with its own ladder. Register a
   store that replicates on its own with `--replica-of` instead and write no copy
-  tier. The copy's ladder has no anchors of its own: its weeks, months and years
-  start where `--anchors` says, and an edit that leaves `--anchors` out keeps them.
+  tier. The copy's ladder has no calendar of its own: its weeks, months and years
+  start where `--calendar` says, and an edit that leaves `--calendar` out keeps them.
 - **`--recovery-site` takes a site name or an id.** `ferry site list` shows the
   registered sites with both. A name no site carries, or one two sites carry, is
   refused before anything is sent, and an id no site is registered under is
   refused by the manager. A repository the policy writes to must be readable at
-  that site: local to it, registered with `ferry repository register|update
+  that site: local to it, registered with `ferry repository create|set
   --reachable-from-site <site>`, or with a replica there registered with
   `--replica-of <repository>`. Otherwise the policy is refused with `no
   repository this policy writes to is reachable from that site`.
-- **`--rung` is a promise about capacity you provisioned; it builds nothing.** It
-  sets the recovery sentence a tenant reads, and a `cold` or `warm` rung is
-  frozen onto every point as the `dr.ferry.io/tier` label. `cold` is the copy
-  tier or the store's own replication. `warm` promises a standby kept current at
-  the recovery site, and you create that standby: either a recovery binding on
+- **`--recovery-tier` is a promise about capacity you provisioned; it builds
+  nothing.** It sets the recovery summary a tenant reads, and a `cold` or `warm`
+  tier is frozen onto every backup as the `dr.ferry.io/tier` label. `cold` is the
+  copy tier or the store's own replication. `warm` promises a standby kept current
+  at the recovery site, and you create that standby: either a recovery binding on
   the recovery cloud with a standby pool (`ferry recovery-binding create ...
-  --standby-pool <pool>`), which registers the standby when its first point is
-  adopted, or `POST /v1/standbys` (`ferry standby create --project <project-id>
-  --resource <id> --pool <pool>`). Promoting one needs a role in the standby's
-  project, which an operator account does not have by default. `hot` is a
-  protection group's mirror relationship. An RPO target
-  shorter than the cadence is refused on a `cold` or `warm` rung rather than
+  --standby-pool <pool>`), which registers the standby when its first backup is
+  imported, or `POST /v1/standbys` (`ferry standby create --target-project
+  <project-id> --resource <id> --pool <pool>`). Promoting one needs a role in the
+  standby's project, which an operator account does not have by default. `hot` is
+  a protection group's mirror relationship. An RPO target
+  shorter than the cadence is refused on a `cold` or `warm` tier rather than
   measured and missed, because there is nothing newer to replay.
-- **`--transport` follows the rung.** `hot` is carried by `rbd-mirror`, the two
+- **`--transport` follows the tier.** `hot` is carried by `rbd-mirror`, the two
   clusters' own snapshot mirroring; `cold` and `warm` by `repository`, the backups
-  written where the recovery site can read them. Left out, it is the rung's own;
+  written where the recovery site can read them. Left out, it is the tier's own;
   any other pairing is refused. There is no Ferry-driven transport between
-  regions. The policy names no bubble policy: the isolated network a test runs in
+  regions. The policy names no test profile: the isolated network a test runs in
   is the recovery region's to choose.
 - **A protection group names one of these policies**, and its recovery section is
   the group's whole promise: the group itself carries no RPO, RTO, DR site or
   transport. Every member must already be protected by a plan under the policy,
-  or the group is refused naming the member. `ferry group create -f group.yaml
+  or the group is refused naming the member. `ferry group create --file group.yaml
   --policy <policy-id>`; a group from before this rule names none, is promised
   nothing, and `ferry coverage show` lists it.
-- **Release, recover, test, resync and retire stay off until you turn them on.**
+- **Release, recover, test, resync and cleanup stay off until you turn them on.**
   `ferry_dr_enabled` (default `false`) is the manager's `dr.enabled`. Off, every
   one of those requests answers `503 dr_not_enabled` and `GET /v1/capabilities`
-  reports `dr: false`. A run's history, its steps and what it created stay
+  reports `disaster_recovery: false`. A run's history, its steps and what it created stay
   readable under `/v1/protection-groups/{id}/runs` either way.
 - **A recover runs its health checks from a probe host it boots** on each tier's
   network, and a test's jump host falls back to the same image. Each Ferry
@@ -780,14 +782,14 @@ What each group does, and the one refusal worth knowing about in advance:
   mirroring on a hot group's images where the workload runs. The manager's key
   needs `profile rbd` on every Cinder pool a hot group's volumes are in, including
   a pool added for a mirrored volume type, and that pool must be listed in
-  `ferry_ceph_volume_pools` for `dr_reason` to see its mirroring. Testing a hot
+  `ferry_ceph_volume_pools` for `disaster_recovery_reason` to see its mirroring. Testing a hot
   group clones a mirror snapshot by its id, which needs a Ceph 19 (Squid) client
   library in the manager image. The stock manager image carries 19.2; one built
   with an older library refuses a hot test `mirror_unavailable` and everything
   else runs. The mover images keep Debian's 18.2, because a mover never clones
   by id.
 - **`--mandatory` means a tenant may not pause or delete a plan under this
-  policy**, or delete its points. The operator path is a separate action,
+  policy**, or delete its backups. The operator path is a separate action,
   `plan:pause:mandatory`, so relaxing `plan:delete` in your own `policy.yaml`
   does not relax this.
 
@@ -798,43 +800,43 @@ it. `--visibility public` makes it usable by every project in the cloud.
 
 ```bash
 ferry policy assign gold --project <project-id>     # or --domain <domain-id>
-ferry policy assign gold --domain acme --remove
+ferry policy unassign gold --domain <domain-id>
 ferry policy list                                   # as an operator: all of them
 ```
 
 A tenant's `ferry policy list` shows only the policies their project may name,
-rendered as a sentence, with no repository and no site id in it. The console
+rendered as a summary, with no repository and no site id in it. The console
 preselects the policy when exactly one is usable.
 
 ### Change it, deprecate it, retire it
 
-- **Edits apply forward.** Every point already written keeps its expiry and its
-  lock; the edit changes what the next point is written under. This is the one
+- **Edits apply forward.** Every backup already written keeps its expiry and its
+  lock; the edit changes what the next backup is written under. This is the one
   behaviour that never surprises.
-- **`--apply-to-existing` re-derives expiry over points already written**, after
-  a what-if that says what it would free. Lengthening is an ordinary edit;
+- **`ferry policy set --apply` re-derives expiry over backups already written**,
+  after a what-if that says what it would free. Lengthening is an ordinary edit;
   **shortening is its own action**, `policy:shorten`, so a deployment can bind it
   to a second role. On a locked repository it re-derives the dates and then finds
-  every point still held, and the what-if says so before the edit does.
+  every backup still held, and the what-if says so before the edit does.
 - **`ferry policy deprecate gold`** stops new plans naming it; existing plans run
   on, and the coverage report lists them.
 - **`ferry policy retire gold --successor platinum`** moves every plan to the
   successor in one transaction. The successor must be another active policy, not
   weaker, and offered to every project whose plans move. Assign it there first,
-  or the refusal lists the projects it is missing. Points keep their dates
+  or the refusal lists the projects it is missing. Backups keep their dates
   through the move. A retire with no plans under it needs no successor.
 
 ### Legal hold
 
 The one retention control that is neither the policy's nor the repository's:
-expiry skips a held point whatever its own expiry says, and the hold is lifted by
+expiry skips a held backup whatever its own expiry says, and the hold is lifted by
 the same hand that placed it.
 
 ```bash
-ferry legal-hold place <project-id> --scope project --reason "case 2026-114"
-ferry legal-hold place <point-id> --scope point --reason "case 2026-114"
+ferry legal-hold create <project-id> --scope project --reason "case 2026-114"
+ferry legal-hold create <backup-id> --scope backup --reason "case 2026-114"
 ferry legal-hold list
-ferry legal-hold lift <hold-id>
+ferry legal-hold delete <hold-id>
 ```
 
 It exists so that "keep everything about this project until the lawyers say
@@ -847,9 +849,9 @@ ferry coverage show
 ```
 
 Per project and per domain: resources under no plan at all, plans paused and for
-how long, plans on a deprecated policy, plans reported **unsatisfied**, ticks
-missed inside `retention.missed_tick_window`, points the copy tier has not reached
-yet, points sitting outside any locked repository, and policies below this
+how long, plans on a deprecated policy, plans reported **blocked**, backups
+missed inside `retention.missed_tick_window`, backups the copy tier has not reached
+yet, backups sitting outside any locked repository, and policies below this
 cloud's own minimum. That last one is yours to state, in the manager's
 configuration, and it is reported rather than enforced:
 
@@ -874,7 +876,7 @@ policy are two different promises.
 
 ### The zone a schedule is read in
 
-A policy's `at`, its window and its ladder anchors are wall-clock, so they need a
+A policy's `at`, its window and its ladder calendar are wall-clock, so they need a
 zone. The manager uses `retention.timezone`, and with none set it falls back to
 the host's own, which inside a container is UTC, so `at: "02:00"` fires at 02:00
 UTC however the hypervisor is configured. State it explicitly if the operator
@@ -903,26 +905,26 @@ Do not declare success on a green deploy. Prove a round trip:
 ferry resource list --kind volume        # is anything protectable, and what is refused?
 ferry policy list                        # which policy may this project name?
 ferry plan create --name smoke --kind volume --resource <volume-id> --policy gold
-ferry point create --plan <plan-id> --keep-until 30d
+ferry backup create --plan <plan-id> --keep-until 30d
 ferry job watch <job-id>
 ```
 
 `plan create` takes no schedule and no retention: both come from `--policy`. A
 request that names one is refused naming the policy field that holds it now, so a
 script written against the old shape fails loudly rather than creating a plan that
-does something else. `point create` is the on-demand path, and `--keep-until` is
+does something else. `backup create` is the on-demand path, and `--keep-until` is
 a date within the terms of the vault the plan's backups are kept in.
 
 Then restore it and compare. A backup that has never been restored is a
 hypothesis:
 
 ```bash
-ferry restore create --point <point-id> --mode volume --name smoke-restored --wait
+ferry restore create --backup <backup-id> --mode volume --name smoke-restored --wait
 ```
 
-`ferry resource list` is the most useful command here. `PROTECTABLE` and
-`REFUSAL` tell you what this cloud can and cannot do **before** a plan exists,
-and a refusal names what to change.
+`ferry resource list` is the most useful command here. The `Protectable` and
+`Exception` columns tell you what this cloud can and cannot do **before** a plan
+exists, and an exception names what to change.
 
 Your own name, logo and colour on the console are `ferry_console_*` in
 `globals.yml`: see [console-branding.md](console-branding.md#kolla-ansible).
@@ -953,48 +955,82 @@ kolla-ansible reconfigure -i <inventory> -t prometheus
 ```
 
 The rules page on a pause that outlasts 30 minutes (`ferry_manager_dispatch_pause_cause`
-names the watch holding it and why), a dead-lettered job, a plan with resources
+names the watch holding it and why), a job that gave up in `error`, a plan with resources
 past their cadence (`ferry_manager_plan_resources_overdue`), a repository whose
 sweep is degraded or stale, a guest left frozen, and movers that cannot reach a
 repository (`ferry_mover_repository_unreachable_total`, by cause). `/metrics`
 carries per-project quota figures, so it is an operator surface only.
 
+Each container also has a Docker health check on the same admin port, so
+`docker ps` shows `healthy` or `unhealthy`, the way it does for kolla's own
+services. The images carry no curl, so the check runs the container's own
+binary: `ferry-manager healthcheck http://127.0.0.1:9775/healthz` on a manager,
+and the same with `ferry-mover` or `ferry-compute` on their ports. It follows
+kolla's `enable_container_healthchecks` and `default_container_healthcheck_*`,
+and `ferry_enable_healthchecks: false` turns it off for Ferry alone. A
+liveness check only: a manager holding dispatch for a Ceph pause stays healthy.
+
 #### When `FerryReferencedObjectMissing` fires
 
 A backup extending locks before its commit, or a relock, asked the repository to extend the lock
-on an object a point references, and the repository answered that the object does not exist. Only
+on an object a backup references, and the repository answered that the object does not exist. Only
 that path pages. A chunk that disappears while a backup is about to reuse it is uploaded again
-under the same content address, which makes every point sharing it whole. It is counted as
+under the same content address, which makes every backup sharing it whole. It is counted as
 `reuploaded` and recorded as an `object_reuploaded` event.
 
 What Ferry has already done:
 
 - The job failed with `referenced_object_missing` and committed nothing.
-- For a backup, the previous point of the same plan and resource is now `broken` (a `base_broken`
+- For a backup, the previous backup of the same plan and resource is now `broken` (a `base_broken`
   event), so the next backup reads the whole disk.
 - Coverage, RPO and `ferry_manager_plan_resources_overdue` count only `committed` and `verified`
-  points, so the broken point stops counting at once.
+  backups, so the broken backup stops counting at once.
 
-What it has not done: older points that share the object are still `verified`. Ferry keeps no index
-from an object to the points that use it, and the rolling verification pass reaches them only on
+What it has not done: older backups that share the object are still `verified`. Ferry keeps no index
+from an object to the backups that use it, and the rolling verification pass reaches them only on
 its cadence.
 
-1. **Find the object.** `ferry job list --state failed --kind backup` (or `--kind relock`) shows the
-   job with error code `referenced_object_missing`. `ferry job show <job-id> -o json` lists its
-   `object_missing` event, which names the repository, the object key and the point. The mover log
+1. **Find the object.** `ferry job list --status error --kind backup` (or `--kind relock`) shows the
+   job with error code `referenced_object_missing`. `ferry job show <job-id> -f json` lists its
+   `object_missing` event, which names the repository, the object key and the backup. The mover log
    carries the same line.
-2. **Find the damaged points.** Chunks are shared mostly along one resource's chain, so start there.
-   `ferry point list --plan <plan> --resource <resource>`, then `ferry point verify <point-id>` on
-   each, newest first. A verify re-reads every chunk the point references and marks it `broken` if
+2. **Find the damaged backups.** Chunks are shared mostly along one resource's chain, so start there.
+   `ferry backup list --plan <plan> --resource <resource>`, then `ferry backup verify <backup-id>` on
+   each, newest first. A verify re-reads every chunk the backup references and marks it `broken` if
    one is missing. If those turn up damage, widen to the other plans that write to the same
    repository.
-3. **Find what deleted it.** Ferry's sweep deletes only objects no live point references, and a
+3. **Find what deleted it.** Ferry's sweep deletes only objects no live backup references, and a
    locked repository refuses deletes before the lock date. Compare the time with the sweeps on that
    repository (`ferry job list --kind gc`). Then check the bucket's lifecycle rules, its access or
    audit log, and any credentials other than Ferry's that can delete in the bucket.
 4. **Protection comes back on its own.** The next scheduled backup of the resource reads in full
-   and commits a whole point. If the RPO cannot wait, run it now with
-   `ferry point create --plan <plan> --resource <resource>`.
+   and commits a whole backup. If the RPO cannot wait, run it now with
+   `ferry backup create --plan <plan> --resource <resource>`.
+
+#### When `FerryBackupMissingImageProperties` fires
+
+A server was backed up whose image Glance no longer has, and no earlier backup, no restore and no
+filesystem freeze told Ferry what the image had set. The data is safe. A server restored from that
+backup starts with Nova's defaults: no guest agent channel, so no password change and no
+filesystem-consistent backup, and default firmware, disk bus and machine type. A guest that needs
+UEFI or a SCSI root may not boot.
+
+1. **Find the servers.** The manager log says `captured an instance without its image settings` with
+   the `instance_id` and `image_id`. `ferry restore estimate --backup <backup-id>` prints the same
+   warning for one backup.
+2. **Uploading the image again does not help.** Settings are looked up by image id, and Glance refuses
+   the id of an image it has deleted.
+3. **Repair the server after a restore.** Stop it, run
+   `nova-manage image_property set <server-id> --property hw_qemu_guest_agent=yes` with every setting
+   its guest needs, and start it. Nova refuses the command on a running server, and refuses a
+   property it does not define, such as `os_version`.
+4. **Expect the alert to come back** each time a server like this is backed up. A server whose guest
+   agent answers stops raising it once its backups freeze the filesystems, because a freeze proves
+   the agent. Silence the alert for the others once you know them.
+
+To keep it from happening, hide an image that servers still use instead of deleting it:
+`openstack image set --hidden <image-id>`. It leaves the default image list and Nova and Ferry can
+still read it.
 
 ---
 
@@ -1009,15 +1045,15 @@ Every row below is a real failure with a misleading first impression.
 | iSCSI login fails `iSCSI driver not found`, module loaded, discovery works | Another `iscsid` on the host, version-skewed against the mover's `iscsiadm`. |
 | `Volume ... status must be available ... but the current status is reserved` | A previous attach failed after Cinder reserved it. Ferry reclaims what it can prove nobody owns; if it refuses, it names what holds it and what to run. |
 | `volume ... is error_restoring` | A previous restore did not finish, so the volume holds neither the old contents nor the new. Restore into a fresh volume, or release it deliberately. |
-| `backup needs a source with images`, though `PROTECTABLE` said yes | The plan's resources resolved to nothing this mover can read. `ferry plan refusals <id>`, and check the read path that resource needs is enabled. |
+| `backup needs a source with images`, though `Protectable` said yes | The plan's resources resolved to nothing this mover can read. `ferry plan exception list <id>`, and check the read path that resource needs is enabled. |
 | Instance refused `instance_mid_move` | A resize awaiting confirmation has a disk on two hypervisors and Nova names the one a revert would discard. Confirm or revert it. |
 | Instance refused `instance_rescued` | The root Nova reports is the rescue image. Unrescue it. |
-| A policy reported `unsatisfied`, and no plan under it ticks | Its repository is gone, unhealthy, of the wrong kind, or cannot hold the ladder its floor requires. Nothing is moved anywhere else, on purpose. `ferry policy list` names the reason; fix the repository or edit the policy. |
+| A policy lists `blockers`, and no plan under it runs | Its repository is gone, unhealthy, of the wrong kind, or cannot hold the ladder its floor requires. Nothing is moved anywhere else, on purpose. `ferry policy list` names the reason; fix the repository or edit the policy. |
 | `422` on a `plan create` that used to work | `schedule`, `jitter`, `window_*`, `intent` and `placement_pin` are the policy's now. The refusal names the policy field that holds each one. |
 | A tenant cannot pause or delete their own plan | The policy is `mandatory`. `plan:pause:mandatory` is the operator path, and it is a separate action from `plan:update`. |
 | `403 restore_trust_refused`, *no role on the target project*, on a standby promote or a restore of a tenant's backup, from an operator who can do everything else | Keystone delegates only roles the caller holds in the target project, and a system-scoped admin holds none there. Give the operator account a role (`member`) in that project. |
-| `422 spec.recovery.site_id: no repository this policy writes to is reachable from that site` | No repository the policy writes to is local to the recovery site or registered as readable there. `ferry repository update <repository> --reachable-from-site <site>`, or register the replica that is there with `--replica-of`. |
-| A deleted point is still listed to an operator | Soft delete. It is hidden from the tenant and kept for the repository's `soft_delete_grace`, restorable until then. |
+| `422 spec.recovery.site_id: no repository this policy writes to is reachable from that site` | No repository the policy writes to is local to the recovery site or registered as readable there. `ferry repository set <repository> --reachable-from-site <site>`, or register the replica that is there with `--replica-of`. |
+| A deleted backup is still listed to an operator | Soft delete. It is hidden from the tenant and kept for the repository's `soft_delete_grace`, restorable until then. |
 | A moved tag did not take effect | `deploy` does not pull. Run `pull` first. |
 | Every instant restore fails `Cinder could not open the clone`, and `cinder-volume` logs `rbd.PermissionError … at snapshot None` in `manage_existing_get_size` | Cinder's key cannot read the tier pool the clone's parent lives in. Grant `client.cinder` `profile rbd-read-only pool=<tier pool>` alongside its existing caps. |
 | A warm recover, a warm test or a standby promote fails `Cinder could not open the clone` naming the standby pool, and the cloned volume is in `error` | The same, for the standby pool: grant `client.cinder` `profile rbd-read-only pool=<standby pool>` alongside its existing caps. |
@@ -1032,7 +1068,7 @@ Short answer: don't, unless you mean to abandon what is there.
 A data key is stored wrapped, and the wrapped form **names the KMS that produced
 it**. Point a cloud at a different key store and every existing repository fails
 to unseal with exactly that (*"wrapped key was produced by barbican, this KMS
-is vault"*), which is honest, precise, and still means those points are
+is vault"*), which is honest, precise, and still means those backups are
 unreadable until you point it back. Nothing is corrupted: switch back and they
 return.
 
@@ -1040,11 +1076,11 @@ Two consequences worth knowing before you try it:
 
 - **Dispatch stops cloud-wide.** `limits.pause_when_repository_down` defaults to
   true, so once no chunk repository at the site can be opened, the manager
-  pauses rather than dead-lettering every job in the window. That is the right
+  pauses rather than ending every job in the window in `error`. That is the right
   behaviour and it also means a *new* repository under the new KMS gets no work
   until the old ones are dealt with.
 - **A new repository is a separate registration.** The KMS seals repository
-  credentials at `register` time, so a repository registered under Barbican
+  credentials when the repository is registered, so a repository registered under Barbican
   stays a Barbican repository. Migrating means registering a new one under the
   new key store and letting retention age the old one out. There is no
   in-place re-key.
@@ -1072,9 +1108,18 @@ loudly, so once a manager of the new version has started, an older one will not.
 Read the release notes: they name the migrations a release adds, separately from
 its commits, for exactly this reason.
 
-**A mover being restarted hands its jobs back.** A mover told to stop lets its
-jobs finish for `ferry_mover_drain_timeout_seconds` (90), then hands whatever is
-still running back to resume on another mover from what it already wrote,
+**A mover not yet upgraded can be refused by the repository.** When a release
+changes how movers write to the repository, the store may accept the upgraded
+managers' probes and refuse the movers still on the old release. The manager
+does not fail a `not_authorized` from a mover whose version differs from its
+own: the job waits without counting the attempt (event `deferred_version_skew`),
+for a mover on the manager's version once one runs, and before that, in the
+manager's first hour, for the movers to be upgraded. The window between the
+managers and the movers costs waits, not failed backups.
+
+**A mover being restarted returns its jobs.** A mover told to stop lets its
+jobs finish for `ferry_mover_drain_timeout_seconds` (90), then returns whatever is
+still running to resume on another mover from what it already wrote,
 without spending an attempt. The role stops the mover container with
 `graceful_timeout` set to `ferry_mover_stop_timeout` (the drain plus 60
 seconds, for the cut jobs to unwind and report) on a deploy, an upgrade and
@@ -1115,7 +1160,7 @@ ferry policy create --name gold --backup-repository <id> \
 ferry policy assign gold --project <project-id>
 
 ferry coverage show                       # plans_without_policy names every one
-ferry plan update <plan-id> --policy gold # one plan onto it
+ferry plan set <plan-id> --policy gold    # one plan onto it
 ```
 
 `ferry coverage show` is the checklist: `plans_without_policy` is the count that has to

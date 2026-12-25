@@ -4,7 +4,7 @@
 #
 # Three, not one, because privilege is deliberately split by what each component may do:
 #
-#   client.ferry-manager   snapshots production, rotates anchors, polls
+#   client.ferry-manager   snapshots production, rotates base snapshots, polls
 #                          `rbd trash ls` for the reconciler. Only the
 #                          manager ever holds it.
 #

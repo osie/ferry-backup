@@ -111,7 +111,7 @@ keystone:
 # The key domain is the repository, not the cloud, and keys must follow
 # the data. The KEK is held by a managed key store — never a file on this node,
 # which precheck.yml refuses: a key with no replication and no backup is every
-# backup point in the repository resting on one disk.
+# backup in the repository resting on one disk.
 kms:
   driver: "{{ ferry_kms_driver }}"
 {% if ferry_kms_driver == 'barbican' %}
@@ -143,7 +143,7 @@ kms:
 
 {% if ferry_ceph_enabled | bool %}
 # The manager never reads a volume. This is the reconciler: Cinder
-# trash-moves an anchored image and Nova orphans one with no namespace to
+# trash-moves an image holding a base snapshot and Nova orphans one with no namespace to
 # enumerate it from, and both signals are deliberately Ceph-side because the
 # notification bus is best-effort and some operators disable it entirely.
 ceph:
@@ -212,10 +212,12 @@ compute:
     cert_file: /etc/ferry/pki/manager-client.crt
     key_file: /etc/ferry/pki/manager-client.key
     ca_file: /etc/ferry/pki/ca.crt
+  # A hypervisor outside this map is dialled at the host_ip Nova reports, not at whatever its name resolves to.
+  hosts_from_nova: true
   # nova hypervisor name -> the address that agent answers on, and the name its
   # certificate carries.
   hosts:
-{% for host in groups['ferry-compute'] | default([]) | sort %}
+{% for host in groups['ferry-compute'] | default([]) | sort if hostvars[host].ansible_facts.hostname is defined %}
     "{{ hostvars[host].ansible_facts.hostname }}": "{{ 'api' | kolla_address(host) }}"
 {% endfor %}
 {% for name, address in ferry_quiesce_extra_hosts.items() %}
@@ -282,6 +284,8 @@ limits:
   upload_parallelism: {{ ferry_upload_parallelism }}
   max_inflight_jobs: {{ ferry_max_inflight_jobs }}
   pause_when_degraded: {{ ferry_pause_when_degraded | bool | lower }}
+  hold_passage_per_pool: {{ ferry_hold_passage_per_pool | int }}
+  near_full_scope: {{ ferry_near_full_scope }}
 
 {% if ferry_upload_sustained_bps | int > 0 or ferry_upload_rules | length > 0 %}
 # Site-wide, unlike the ceilings above: the manager divides this among

@@ -146,7 +146,7 @@
 
 # The manager gets its own key and the RESTORE key, and no other.
 #
-# Its own is for what only it does: snapshot production, rotate anchors, poll
+# Its own is for what only it does: snapshot production, rotate base snapshots, poll
 # `rbd trash ls`. The restore key is for the one manager-side operation
 # that writes a tenant's volume — promoting a standby, which is a
 # clone out of Ferry's standby pool and a Cinder manage into the pool Cinder
@@ -239,6 +239,16 @@
 # YAML and an operator overriding one key should not have to restate the file.
 # Configuration decoding rejects unknown keys, so a typo in an override is a
 # component that will not start rather than a setting that quietly did nothing.
+- name: Leaving out ferry-compute hosts that have no facts
+  ansible.builtin.debug:
+    msg: >-
+      {{ item }} has no facts, usually because it could not be reached. The managers' host map,
+      its agent key and certificate and its Prometheus target leave it out until a deploy reaches it;
+      the managers still dial its agent at the address Nova reports.
+  loop: "{{ groups['ferry-compute'] | default([]) }}"
+  when: hostvars[item].ansible_facts.hostname is not defined
+  run_once: true
+
 - name: Copying over manager.yaml
   vars:
     service: "{{ ferry_services['ferry-manager'] }}"

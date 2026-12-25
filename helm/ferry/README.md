@@ -100,18 +100,18 @@ and test, clone a standby's applied snapshot out of its pool and hand the clone
 to Cinder the same way, so the same identity needs `profile rbd-read-only
 pool=<standby pool>` as well: until a promote's or a recover's flatten
 finishes, and for the whole life of a test's clones, which are never flattened.
-Without it a warm recover or test fails at materialise with `Cinder could not
+Without it a warm recover or test fails while building the disks with `Cinder could not
 open the clone; its Ceph identity needs read access to standby pool <pool>`.
 
 **Deleting an instance whose disk Ferry protects leaks that disk unless
 `ceph.removeNovaOrphans` is true.** Nova's delete gives up on a `<uuid>_disk`
-that carries Ferry's anchor snapshot and reports the instance deleted anyway, so
+that carries Ferry's base snapshot and reports the instance deleted anyway, so
 the disk stays in the Nova pool at full size and nothing in OpenStack names it.
-The manager finds it, drops the anchor and counts it in `leaked_disk_bytes`
+The manager finds it, drops the base snapshot and counts it in `leaked_disk_bytes`
 (`ferry_manager_leaked_disk_bytes` in Prometheus); with the value on it also
 deletes it, once Nova answers 404 for the instance and the disk has no snapshot
 or clone of anyone else's. Off by default, because deleting a tenant's disk on
-the strength of an instance listing is the operator's call. The anchor is dropped
+the strength of an instance listing is the operator's call. The base snapshot is dropped
 once Ferry stops protecting the disk (the instance leaves its plan, or a deleted
 plan's grace ends), so the exposure is a disk deleted while protected or inside
 that grace. Turning it on later
@@ -255,7 +255,7 @@ scrapes them.
 
 | key | default | what it is |
 |---|---|---|
-| `cloud.name` | required | this deployment's name, recorded in every point |
+| `cloud.name` | required | this deployment's name, recorded in every backup |
 | `cloud.site` | `cloud.name` | the locality movers claim work from |
 | `database.host` / `port` / `name` / `user` | `mariadb.openstack.svc.cluster.local`, 3306, `ferry`, `ferry` | where the manager's schema lives |
 | `database.params` | `tls=false` | go-sql-driver DSN parameters |
@@ -271,8 +271,8 @@ scrapes them.
 | `ceph.conf.configMap` / `secret` / `key` | `ceph-etc`, none, `ceph.conf` | the platform's `ceph.conf`, from a ConfigMap or a Secret |
 | `ceph.users.*` | `ferry-manager`, `ferry-mover`, `ferry-restore` | the three cephx identities |
 | `ceph.pools.*` | `volumes`, `vms`, `images` | Cinder's, Nova's and Glance's pools; `ferry` for Ferry's own |
-| `ceph.removeNovaOrphans` | false | delete a `vms` disk Ferry's anchor kept after Nova deleted its instance; off, every such disk stays in the pool (see below) |
-| `mover.drainTimeoutSeconds` | 90 | how long a stopping mover lets its jobs finish before it hands the rest back to resume on another mover; the pod's `terminationGracePeriodSeconds` is this plus 60. Set it here, not through `mover.extraConfig`, which the grace period does not follow |
+| `ceph.removeNovaOrphans` | false | delete a `vms` disk Ferry's base snapshot kept after Nova deleted its instance; off, every such disk stays in the pool (see below) |
+| `mover.drainTimeoutSeconds` | 90 | how long a stopping mover lets its jobs finish before it returns the rest to resume on another mover; the pod's `terminationGracePeriodSeconds` is this plus 60. Set it here, not through `mover.extraConfig`, which the grace period does not follow |
 | `compute.enabled` | true | the manager uses compute agents |
 | `compute.daemonset` | true | the chart runs them; false where they run outside Kubernetes |
 | `compute.port` / `adminPort` | 9779, 9780 | the agent's listener and its admin port, on loopback unless `metrics.enabled` |
@@ -286,9 +286,9 @@ scrapes them.
 | `metrics.enabled` | false | the managers' and agents' admin listeners (`/metrics`) on the pod's and the node's address instead of loopback |
 | `metrics.serviceMonitor.enabled` / `labels` | off, `{}` | ServiceMonitors for the managers and movers, a PodMonitor for the agents |
 | `metrics.prometheusRule.enabled` / `labels` | off, `{}` | Ferry's alert rules as a PrometheusRule |
-| `dr.enabled` | false | let the managers release, recover, test, resync and retire protection groups; off, those requests answer `dr_not_enabled` |
-| `dr.runDeadline` | `12h` | how long a recover may run before it stops; a test also stops at its bubble policy's maximum duration |
-| `dr.probe.image` / `dr.probe.flavor` | empty | the Glance image and flavor a recover boots on each tier's network to run health checks, and a bubble's jump host falls back to; the image is `ferry-probe-<version>.qcow2`, attached to each Ferry release (upload it with `openstack image create ferry-probe --disk-format qcow2 --container-format bare --property hw_serial_port_count=1 --public --file ferry-probe-<version>.qcow2`) |
+| `dr.enabled` | false | let the managers release, recover, test, resync and clean up protection groups; off, those requests answer `dr_not_enabled` |
+| `dr.runDeadline` | `12h` | how long a recover may run before it stops; a test also stops at its test profile's maximum duration |
+| `dr.probe.image` / `dr.probe.flavor` | empty | the Glance image and flavor a recover boots on each tier's network to run health checks, and a test network's jump host falls back to; the image is `ferry-probe-<version>.qcow2`, attached to each Ferry release (upload it with `openstack image create ferry-probe --disk-format qcow2 --container-format bare --property hw_serial_port_count=1 --public --file ferry-probe-<version>.qcow2`) |
 | `dr.probe.direct` | false | run a recover's health checks from the managers, which must then reach tenant networks |
 | `ceph.mirror.driveSchedule` | false | let the managers take the rbd-mirror snapshots that replicate hot groups, instead of only watching the mirror's own schedule |
 | `ceph.mirror.enableImages` | false | let the managers enable snapshot mirroring on a hot group's images where the workload runs |
