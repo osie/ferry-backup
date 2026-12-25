@@ -8,7 +8,7 @@
 #   A KEK reminted because a variable was empty is a repository nobody can
 #   read. DEKs are only ever stored wrapped, so the KEK is not a credential
 #   that can be rotated by replacing it — losing the bytes loses every backup
-#   point the repository holds. Barbican secrets are immutable, so a new KEK
+#   the repository holds. Barbican secrets are immutable, so a new KEK
 #   version is always a new secret.
 #
 #   Creating the key that decrypts every backup a tenant owns should leave a
@@ -106,5 +106,5 @@ echo
 echo "Do not copy this key around by hand. To make a repository readable from"
 echo "another cloud, export the DOMAIN key rather than the KEK — it travels"
 echo "wrapped under a passphrase, with the repository and domain bound in:"
-echo "  ferry admin key export --repository <id> --domain <domain>"
-echo "  ferry admin key fingerprint --repository <id>   # on the far side, first"
+echo "  ferry key export --repository <id> --domain <domain>"
+echo "  ferry key list --repository <id>   # on the far side, first"

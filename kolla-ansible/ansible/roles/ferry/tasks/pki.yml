@@ -252,8 +252,9 @@
         type: RSA
       loop: "{{ groups['ferry-compute'] | default([]) }}"
       when: >-
-        ('compute-' ~ item ~ '.crt') not in ferry_pki_have
-        or ('compute-' ~ item ~ '.key') not in ferry_pki_have
+        hostvars[item].ansible_facts.hostname is defined
+        and (('compute-' ~ item ~ '.crt') not in ferry_pki_have
+        or ('compute-' ~ item ~ '.key') not in ferry_pki_have)
 
     - name: Creating per-compute certificate signing requests
       community.crypto.openssl_csr:
@@ -273,8 +274,9 @@
         mode: "0600"
       loop: "{{ groups['ferry-compute'] | default([]) }}"
       when: >-
-        ('compute-' ~ item ~ '.crt') not in ferry_pki_have
-        or ('compute-' ~ item ~ '.key') not in ferry_pki_have
+        hostvars[item].ansible_facts.hostname is defined
+        and (('compute-' ~ item ~ '.crt') not in ferry_pki_have
+        or ('compute-' ~ item ~ '.key') not in ferry_pki_have)
 
     - name: Creating per-compute server certificates
       community.crypto.x509_certificate:
@@ -289,11 +291,12 @@
         mode: "0644"
       loop: "{{ groups['ferry-compute'] | default([]) }}"
       when: >-
-        ('compute-' ~ item ~ '.crt') not in ferry_pki_have
-        or ('compute-' ~ item ~ '.key') not in ferry_pki_have
+        hostvars[item].ansible_facts.hostname is defined
+        and (('compute-' ~ item ~ '.crt') not in ferry_pki_have
+        or ('compute-' ~ item ~ '.key') not in ferry_pki_have)
 
 # The KEK. `file` means a key on the manager hosts and nothing else knows
-# it, which is fine for one cloud and is a real limitation across two: a point
+# it, which is fine for one cloud and is a real limitation across two: a backup
 # written under this KEK cannot be decrypted by a manager that cannot read the
 # file, so cross-cloud restore out of that repository does not work.
 # No KEK is minted here. The key that wraps every per-domain DEK lives in

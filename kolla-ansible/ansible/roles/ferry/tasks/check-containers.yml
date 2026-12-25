@@ -29,6 +29,7 @@
     # Same rule as privileged: recreation rebuilds from exactly what is passed,
     # so anything omitted here is silently dropped from the container.
     environment: "{{ service.environment | default({}) }}"
+    healthcheck: "{{ service.healthcheck | default(omit) }}"
     graceful_timeout: "{{ service.graceful_timeout | default(omit) }}"
     client_timeout: "{{ service.client_timeout | default(omit) }}"
   with_dict: "{{ ferry_services | select_services_enabled_and_mapped_to_host }}"

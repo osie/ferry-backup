@@ -37,7 +37,7 @@ app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
 {{- define "ferry.cloudName" -}}
-{{- required "cloud.name is required: it names this deployment in every point it writes" .Values.cloud.name -}}
+{{- required "cloud.name is required: it names this deployment in every backup it writes" .Values.cloud.name -}}
 {{- end -}}
 
 {{- define "ferry.siteName" -}}

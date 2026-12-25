@@ -20,6 +20,7 @@
     image: "{{ service.image }}"
     volumes: "{{ service.volumes | reject('equalto', '') | list }}"
     dimensions: "{{ service.dimensions }}"
+    healthcheck: "{{ service.healthcheck | default(omit) }}"
   when: service | service_enabled_and_mapped_to_host
 
 - name: Restart ferry-mover container
@@ -44,6 +45,7 @@
     # Same rule as privileged: recreation rebuilds from exactly what is passed,
     # so anything omitted here is silently dropped from the container.
     environment: "{{ service.environment | default({}) }}"
+    healthcheck: "{{ service.healthcheck | default(omit) }}"
     graceful_timeout: "{{ service.graceful_timeout }}"
     client_timeout: "{{ service.client_timeout }}"
   when: service | service_enabled_and_mapped_to_host
@@ -60,4 +62,6 @@
     image: "{{ service.image }}"
     volumes: "{{ service.volumes | reject('equalto', '') | list }}"
     dimensions: "{{ service.dimensions }}"
+    privileged: "{{ service.privileged | default(false) | bool }}"
+    healthcheck: "{{ service.healthcheck | default(omit) }}"
   when: service | service_enabled_and_mapped_to_host

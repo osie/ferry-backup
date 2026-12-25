@@ -14,6 +14,11 @@ fi
 export PATH="$venv/bin:$PATH"
 
 share="$venv/share/kolla-ansible"
+for branch in $(grep -oE 'stable/[0-9]+\.[0-9]+' "$share/requirements.yml" | sort -u); do
+	if [ -z "$(git ls-remote --heads https://opendev.org/openstack/ansible-collection-kolla "$branch")" ]; then
+		sed -i "s#$branch#unmaintained/${branch#stable/}#" "$share/requirements.yml"
+	fi
+done
 kolla-ansible install-deps >/dev/null
 
 "$here/kolla-ansible/install.sh" "$share"

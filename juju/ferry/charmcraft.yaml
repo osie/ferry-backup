@@ -70,7 +70,7 @@ config:
     cloud-name:
       type: string
       default: ""
-      description: This deployment's name, recorded in every point. Defaults to the model's name.
+      description: This deployment's name, recorded in every backup. Defaults to the model's name.
     site-name:
       type: string
       default: ""
@@ -85,7 +85,7 @@ config:
       description: Where the ferry-manager, ferry-mover and ferry-compute images are pulled from.
     version:
       type: string
-      default: "0.17.0"
+      default: "0.18.7"
       description: The image tag every unit and every hypervisor runs.
     public-url:
       type: string
@@ -128,9 +128,9 @@ config:
       type: boolean
       default: false
       description: >-
-        Delete a vm-pools disk that Ferry's anchor snapshot kept after Nova deleted its instance.
-        Off, every instance deleted while Ferry anchored its disk leaves that disk in the pool at
-        full size for an operator to remove.
+        Delete a vm-pools disk that Ferry's base snapshot kept after Nova deleted its instance.
+        Off, every instance deleted while Ferry held a base snapshot on its disk leaves that disk in
+        the pool at full size for an operator to remove.
     image-pools:
       type: string
       default: glance
@@ -147,24 +147,25 @@ config:
       type: boolean
       default: false
       description: >-
-        Let this manager release, recover, test, resync and retire protection groups. Off, every one
-        of those requests is refused with dr_not_enabled and GET /v1/capabilities reports dr false.
+        Let this manager release, recover, test, resync and clean up protection groups. Off, every
+        one of those requests is refused with dr_not_enabled and GET /v1/capabilities reports
+        disaster_recovery false.
     dr-run-deadline:
       type: string
       default: "12h"
-      description: How long a recover may run before it stops; a test also stops at its bubble policy's maximum duration.
+      description: How long a recover may run before it stops; a test also stops at its test profile's maximum duration.
     dr-probe-image:
       type: string
       default: ""
       description: >-
         Glance image (name or id) a recover boots on each tier's network to run health checks, and a
-        bubble's jump host falls back to. Each Ferry release attaches it as ferry-probe-<version>.qcow2;
+        test network's jump host falls back to. Each Ferry release attaches it as ferry-probe-<version>.qcow2;
         upload it with openstack image create ferry-probe --disk-format qcow2 --container-format bare
         --property hw_serial_port_count=1 --public --file ferry-probe-<version>.qcow2.
     dr-probe-flavor:
       type: string
       default: ""
-      description: Flavor (name or id) for the probe host and a jump host whose bubble policy names none.
+      description: Flavor (name or id) for the probe host and a jump host whose test profile names none.
     dr-probe-direct:
       type: boolean
       default: false
@@ -176,7 +177,7 @@ config:
     mover-drain-timeout:
       type: int
       default: 90
-      description: Seconds a stopping mover lets its jobs finish before it hands the rest back to resume on another mover. The mover's unit waits a minute longer than this before it kills the container.
+      description: Seconds a stopping mover lets its jobs finish before it returns the rest to resume on another mover. The mover's unit waits a minute longer than this before it kills the container.
     compute-port:
       type: int
       default: 9779

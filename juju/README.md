@@ -64,17 +64,17 @@ and test, clone a standby's applied snapshot out of its pool and hand the clone
 to Cinder the same way, so the same key needs `profile rbd-read-only
 pool=<standby pool>` added by hand as well: until a promote's or a recover's
 flatten finishes, and for the whole life of a test's clones, which are never
-flattened. Without it a warm recover or test fails at materialise with `Cinder
-could not open the clone; its Ceph identity needs read access to standby pool
+flattened. Without it a warm recover or test fails while building the disks
+with `Cinder could not open the clone; its Ceph identity needs read access to standby pool
 <pool>`.
 
 **The compute agents share one server identity**, handed to every
 `ferry-compute` unit by the `ferry` leader and checked by name. The manager
 finds each agent at the `host_ip` Nova reports for its hypervisor.
 
-**A mover that is restarted hands its jobs back.** `mover-drain-timeout` (90
+**A mover that is restarted returns its jobs.** `mover-drain-timeout` (90
 seconds) is how long a stopping mover lets its jobs finish; whatever is still
-running then is handed back and resumes on another mover from what it already
+running then is returned and resumes on another mover from what it already
 wrote, without spending an attempt. The mover's unit stops the container with
 `podman stop -t` the drain plus a minute, and gives systemd's `TimeoutStopSec`
 half a minute more, so neither kills the mover mid-drain.
@@ -104,14 +104,14 @@ services. `vm-pools` stays empty unless Nova's `libvirt-image-backend` is `rbd`.
 
 **With `vm-pools` set, deleting an instance whose disk Ferry protects leaks that
 disk unless `remove-nova-orphans` is true.** Nova's delete gives up on a
-`<uuid>_disk` that carries Ferry's anchor snapshot and reports the instance
+`<uuid>_disk` that carries Ferry's base snapshot and reports the instance
 deleted anyway, so the disk stays in the pool at full size and nothing in
-OpenStack names it. The manager finds it, drops the anchor and counts it in
+OpenStack names it. The manager finds it, drops the base snapshot and counts it in
 `leaked_disk_bytes` (`ferry_manager_leaked_disk_bytes` in Prometheus); with
 the option on it also deletes it, once Nova answers 404 for the instance and the
 disk has no snapshot or clone of anyone else's. Off by default, because deleting a
 tenant's disk on the strength of an instance listing is the operator's call. The
-anchor is dropped once Ferry stops protecting the disk (the instance leaves its
+base snapshot is dropped once Ferry stops protecting the disk (the instance leaves its
 plan, or a deleted plan's grace ends), so the exposure is a disk deleted while
 protected or inside that grace.
 `juju config ferry remove-nova-orphans=true` removes the disks already leaked on
@@ -182,13 +182,16 @@ archives therefore restarts nothing until `version` names them:
 juju refresh ferry --path=./ferry_amd64.charm \
   --resource manager-image=./manager.tar --resource mover-image=./mover.tar
 juju config ferry version=<the archives' tag>
+juju refresh ferry-compute --path=./ferry-compute_amd64.charm \
+  --resource compute-image=./compute.tar
 ```
 
 The order does not matter. Set `version` first and the unit waits, blocked,
 for the refresh that brings its image. Either way each service restarts once,
-on the new image with the config rendered for it. `ferry-compute` compares
-its `compute-image` with the image the `ferry` application names, so it
-switches in the same step.
+on the new image with the config rendered for it. `ferry-compute` has no
+`version` of its own: it runs the version the `ferry` application names, and
+stays blocked on its old `compute-image` archive until its own refresh brings
+the new one. Refresh it right after `ferry`.
 
 ## Branding the console
 

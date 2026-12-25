@@ -7,7 +7,7 @@ scrape_configs:
   - job_name: {{ job }}
     static_configs:
       - targets:
-{% for host in groups[group] %}
+{% for host in groups[group] if hostvars[host].ansible_facts.hostname is defined %}
         - '{{ 'api' | kolla_address(host) | put_address_in_context('url') }}:{{ port }}'
 {% endfor %}
 {% else %}

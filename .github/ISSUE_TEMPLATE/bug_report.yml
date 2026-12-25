@@ -49,5 +49,5 @@ body:
     attributes:
       label: Support bundle summary
       description: |
-        The summary.md of `ferry admin support-bundle` (see docs/support-bundle.md),
+        The summary.md of `ferry support-bundle create --wait` (see docs/support-bundle.md),
         if Ferry is running. It leaves credentials and tenant data out.

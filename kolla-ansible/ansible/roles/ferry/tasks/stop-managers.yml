@@ -1,0 +1,11 @@
+---
+- name: Stop the ferry-manager container
+  vars:
+    service: "{{ ferry_services['ferry-manager'] }}"
+  become: true
+  kolla_container:
+    action: "stop_container"
+    common_options: "{{ docker_common_options }}"
+    name: "{{ service.container_name }}"
+    ignore_missing: true
+  when: service | service_enabled_and_mapped_to_host

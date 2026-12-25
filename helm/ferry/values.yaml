@@ -1,7 +1,7 @@
 images:
-  manager: ghcr.io/osie/ferry-manager:0.17.0
-  mover: ghcr.io/osie/ferry-mover:0.17.0
-  compute: ghcr.io/osie/ferry-compute:0.17.0
+  manager: ghcr.io/osie/ferry-manager:0.18.7
+  mover: ghcr.io/osie/ferry-mover:0.18.7
+  compute: ghcr.io/osie/ferry-compute:0.18.7
   cephHelper: docker.io/openstackhelm/ceph-config-helper:ubuntu_jammy_19.2.2-1-20250414
   mariadb: docker.io/library/mariadb:11.4
   pullPolicy: IfNotPresent
@@ -106,6 +106,8 @@ limits:
   uploadParallelism: 4
   maxInflightJobs: 16
   pauseWhenDegraded: true
+  holdPassagePerPool: 1
+  nearFullScope: pool
 
 gc:
   gracePeriod: 48h

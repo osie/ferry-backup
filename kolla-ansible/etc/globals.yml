@@ -30,7 +30,7 @@ enable_ferry: "yes"
 # Key management — REQUIRED
 ########################
 # The KEK wraps every per-domain DEK, and the DEKs are only ever stored
-# wrapped. The KEK therefore IS the repository — lose it and every backup point
+# wrapped. The KEK therefore IS the repository — lose it and every backup
 # is unreadable.
 #
 # barbican or vault only. There is a `file` driver in ferry-manager and this
@@ -100,6 +100,14 @@ ferry_kms_barbican_secret_id: ""
 # size-3 pools on two OSDs, say — in which case Ferry would otherwise never
 # dispatch anything at all.
 #ferry_pause_when_degraded: true
+#
+# While that hold is on for a degraded cluster, this many backups per pool still
+# run when their plan is about to miss its RPO. 0 holds them all.
+#ferry_hold_passage_per_pool: 1
+#
+# A near-full cluster holds only the work touching the pools Ceph flags near
+# full. cluster holds every backup instead.
+#ferry_near_full_scope: pool
 
 # The site's uplink budget, in bytes/sec: site-wide, divided among the
 # movers that have work. 0 leaves uploads unmetered. Rules put the ceiling on

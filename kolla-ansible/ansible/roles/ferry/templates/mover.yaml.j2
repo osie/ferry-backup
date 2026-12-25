@@ -98,6 +98,7 @@ upload_parallelism: {{ ferry_mover_upload_parallelism }}
 # Longer than the manager's, so the mover-side sweep can never be the more
 # aggressive of the two.
 gc_grace_period: {{ ferry_mover_gc_grace_period }}
+gc_temp_dir: /var/lib/ferry/mover/gc
 
 poll_interval: 5s
 drain_timeout: {{ ferry_mover_drain_timeout_seconds | int }}s

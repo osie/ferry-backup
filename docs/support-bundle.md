@@ -9,22 +9,41 @@ collected, and every file is scanned for secrets before the archive is kept.
 ## Building one
 
 ```
-ferry admin support-bundle                       # the last 72 hours, everything
-ferry admin support-bundle --since 144h          # a longer window, up to 1080h
-ferry admin support-bundle --job JOB_ID          # one job, with its plan and points
-ferry admin support-bundle --project PROJECT_ID  # one project's records
-ferry admin support-bundle --dry-run             # what would be collected, with row counts
-ferry admin support-bundle --hash-names          # names replaced with hashes
+ferry support-bundle create --wait                       # the last 72 hours, everything
+ferry support-bundle create --wait --since 6d            # a longer window, up to 45d
+ferry support-bundle create --wait --job JOB_ID          # one job, with its plan and backups
+ferry support-bundle create --wait --project PROJECT_ID  # one project's records
+ferry support-bundle create --dry-run                    # what would be collected, with row counts
+ferry support-bundle create --wait --hash-names          # names replaced with hashes
+ferry support-bundle create --wait --file - > b.tar.gz   # the archive on standard output
 ```
+
+Without `--wait`, `create` prints the bundle's id and returns. Save the archive once it is ready
+with `ferry support-bundle show BUNDLE_ID --file PATH`.
+
+`ferry` is an API client: run it wherever you keep your OpenStack credentials, and the archive lands
+in the current directory. If you run it inside the manager's container instead, write the archive to
+standard output so it lands on the host and nothing is left in the container. Every message then
+goes to standard error. Do not allocate a terminal (`-t`), which would alter the bytes:
+
+```
+docker exec -e OS_AUTH_URL -e OS_USERNAME -e OS_PASSWORD -e OS_PROJECT_NAME \
+  -e OS_USER_DOMAIN_NAME -e OS_PROJECT_DOMAIN_NAME -e OS_IDENTITY_API_VERSION \
+  ferry_manager ferry support-bundle create --wait --file - > support.tar.gz
+```
+
+`--file` writes into a device or pipe in place and never replaces it. With `--hash-names`, the
+mapping cannot go next to an archive on standard output; save it afterwards with
+`ferry support-bundle show BUNDLE_ID --names-file names.json`, using the id the command printed.
 
 It needs an operator token (a system-scoped admin; the policy rule is `support:bundle`). The
 manager asks every component for its own report and waits up to `support.deadline` (90 seconds by
 default) for them, and up to a minute longer for a manager replica still writing its own, then builds
-the archive and keeps it for 24 hours. The command polls until the
-archive is ready, downloads it, checks its SHA-256 against the bundle's record and writes it with
-mode 0600. One bundle builds at a time per site.
+the archive and keeps it for 24 hours. With `--wait`, the command polls until the archive is ready
+(for up to `--timeout`, ten minutes by default), downloads it, checks its SHA-256 against the
+bundle's record and writes it with mode 0600. One bundle builds at a time per site.
 
-A scope (`--job`, `--plan`, `--project`) narrows the tenant records: jobs, events, points, plans,
+A scope (`--job`, `--plan`, `--project`) narrows the tenant records: jobs, events, backups, plans,
 restores, usage. The fleet, Ceph, the logs and the repositories stay whole, because the cause of a
 failed job is often somewhere else.
 
@@ -39,20 +58,23 @@ writes.
 ferry-manager support-bundle --config /etc/ferry/manager.yaml --since 72h --out /tmp/support.tar.gz
 ```
 
-Run it where the manager's configuration and log files are:
+Run it where the manager's configuration and log files are, and stream the archive out with
+`--out -`:
 
-- kolla-ansible: `docker exec ferry_manager ferry-manager support-bundle --out /var/log/kolla/ferry/support.tar.gz`,
-  then copy the file from the host's `kolla_logs` volume.
-- Helm: `kubectl exec deploy/<release>-manager -- ferry-manager support-bundle --out /tmp/support.tar.gz`,
-  then `kubectl cp`.
-- Juju: `juju ssh ferry/0` and run it in the manager's container.
+- kolla-ansible: `docker exec ferry_manager ferry-manager support-bundle --out - > support.tar.gz`
+- Helm: `kubectl exec deploy/<release>-manager -- ferry-manager support-bundle --out - > support.tar.gz`
+- Juju: `juju ssh ferry/0 'sudo podman exec ferry-manager ferry-manager support-bundle --out - > /tmp/support.tar.gz'`,
+  then `juju scp ferry/0:/tmp/support.tar.gz .`
+
+With `--hash-names` and `--out -`, name a file for the mapping with `--names-out`, for example one on
+the host's log volume. There is no running manager to keep it for later.
 
 ## What is in it
 
 | path | what |
 |---|---|
 | `README.md` | what Ferry is, every file, how to join records, a glossary of states |
-| `summary.md`, `summary.json` | findings: failed jobs, pauses, hand-backs by mover, RPO misses, version skew, silent components, failing checks |
+| `summary.md`, `summary.json` | findings: failed jobs, pauses, jobs returned by each mover, RPO misses, version skew, silent components, failing checks |
 | `manifest.json` | what was collected and from where, what could not be and why, every truncation, the number of redactions |
 | `data/*.jsonl` | the service's records for the window, one JSON object per line, with full ids and UTC timestamps |
 | `components/*.json` | each component's build, redacted effective configuration, self-checks and state |
@@ -66,7 +88,7 @@ Logs are read from each component's configured log file, across its rotated copi
 reaches back as far as the files do. A component without a log file reports its newest lines from
 memory instead. A message repeated more than 100 times in the window keeps its first and last 50
 occurrences, and the component's report counts the rest under `repeated`. Dispatch pauses and
-resumes, repository health changes, restarts and hand-backs are always kept, however much else the
+resumes, repository health changes, restarts and returned jobs are always kept, however much else the
 window holds.
 
 Self-checks: a manager resolves and connects to Keystone and every repository endpoint, reads its

@@ -104,7 +104,7 @@ and takes the symlinks with it.
 
 Ferry encrypts every chunk under a per-domain DEK, and DEKs are only ever
 stored wrapped under a KEK. The KEK therefore *is* the repository: lose
-the bytes and every backup point in it is unreadable, permanently.
+the bytes and every backup in it is unreadable, permanently.
 
 So two things this plugin will not do.
 
@@ -143,6 +143,15 @@ the catalog entry of anything else. `manager.yaml` sets
 `keystone.register_in_catalog: false` so Ferry does not fight
 `service-ks-register` over its own endpoint URLs every fifteen minutes.
 
+**A compute host that cannot be reached does not stop a Ferry deploy.** A
+`ferry-compute` host with no facts is left out of the managers' host map, out
+of the certificates minted for new agents and out of Ferry's Prometheus
+targets, and the run lists it. The managers still dial its agent at the address
+Nova reports. Run the deploy again once the host is back, so its target and
+map entry return. kolla's own `prometheus.yml.j2` still needs facts for every
+host it scrapes, so `kolla-ansible reconfigure -t prometheus` fails on that
+host until it is back or out of the inventory.
+
 ## Immutable backups
 
 Object Lock is a property of the bucket, and the repository's **retention
@@ -158,22 +167,22 @@ and a write that asks for retention on a bucket that cannot lock fails the job
 rather than storing an unprotected object.
 
 The floor is a floor, not a retention. Every object is held until
-`max(point expiry, written + min_retention)`, and a point's expiry is decided when
-it **commits**, from the roles it won in its policy's ladder: the first point of
-an anchored day is the daily, and if it also opens the week, month and year it
-holds all four at once. So a daily point is locked for the daily's horizon, not
+`max(backup expiry, written + min_retention)`, and a backup's expiry is decided
+when it **commits**, from the roles it won in its policy's ladder: the first backup
+of a calendar day is the daily, and if it also opens the week, month and year it
+holds all four at once. So a daily backup is locked for the daily's horizon, not
 the yearly's, which is the one number that used to make a seven-year ladder cost
-seven years for every point in it, chunks included. A chunk shared with an earlier
-point still has its lock extended to the later date; what changed is that the
-later date is now the right one.
+seven years for every backup in it, chunks included. A chunk shared with an
+earlier backup still has its lock extended to the later date; what changed is
+that the later date is now the right one.
 
 Three things to plan for:
 
 - A policy whose shortest tier (`keep.all`) is below the floor is **refused at
   creation, with the floor named**, rather than clamped.
-- `point delete` soft-deletes: the point is hidden from the tenant and kept for
-  `soft_delete_grace`, restorable by an operator, and a locked point is refused
-  outright until its date passes.
+- `backup delete` soft-deletes: the backup is hidden from the tenant and kept for
+  `soft_delete_grace`, restorable by an operator, and a locked backup is hidden at
+  once and erased no earlier than its lock date.
 - The contract is freely correctable until its `changeable_until` grace (three
   days after registration by default). After it the floor only increases, the mode
   is fixed, the block cannot be removed, and the repository cannot be unregistered
@@ -195,7 +204,7 @@ what makes one action separable without restating the rest. The protection-polic
 `legal_hold:write`, `coverage:read`, `plan:pause:mandatory` and the vault action
 `vault:write`, all shipped as `rule:system_admin`, and `policy:list` and
 `vault:list` as `rule:project_reader`. A tenant sees only what the handler
-renders, which is sentences and never a repository name.
+renders, which is summaries and never a repository name.
 
 The one override a deployment is likely to want is retention reductions behind a
 second role, like Cohesity's Data Security role or Veeam's four-eyes:
